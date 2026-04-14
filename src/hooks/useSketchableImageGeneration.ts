@@ -11,7 +11,7 @@ import { compositeStrokesOnWhite, compositeStrokesOnImage } from '../services/co
 import { buildPrompt, buildIterativePrompt } from '../services/stylePresets';
 import type { StylePresetKey } from '../services/stylePresets';
 import { preloadImage } from '../elements/sketchableimage/renderer';
-import { showToast } from '../toast/Toast';
+import { showToast } from '../toast/toastUtils';
 
 export type RefinementMode = 'twoImage' | 'composite';
 

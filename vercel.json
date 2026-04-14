@@ -1,0 +1,5 @@
+{
+  "env": [
+    "POLLINATIONS_API_KEY"
+  ]
+}

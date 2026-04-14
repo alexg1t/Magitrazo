@@ -1,5 +1,6 @@
-import { useRef, useEffect, useCallback, useState } from 'react';
+import { useRef, useEffect, useCallback, useState, forwardRef, useImperativeHandle } from 'react';
 import type { NoteElements, Element, Stroke, Brush } from '../types';
+import { StockBrush } from '../types';
 import type { InkTextElement } from '../elements/inktext/types';
 import { hasActiveTransitions as hasActiveImageTransitions } from '../elements/sketchableimage/renderer';
 import { hasActiveTicTacToeAnimations } from '../elements/tictactoe/renderer';
@@ -20,6 +21,7 @@ import { renderHandles } from './HandleRenderer';
 import { renderStroke, isPointNearStroke } from './StrokeRenderer';
 import { StrokeBuilder, createDefaultBrush, hexToArgb } from '../input/StrokeBuilder';
 import { DebugConsole } from '../debug/DebugConsole';
+import { debugLog } from '../debug/DebugLogger';
 import { LassoMenu } from '../lasso';
 import type { SelectionIntent, SelectionIntentAction } from '../lasso';
 import { DisambiguationMenu } from '../disambiguation';
@@ -28,6 +30,13 @@ import { PaletteMenu } from '../palette';
 import type { PaletteIntent, PaletteAction } from '../palette';
 
 export type Tool = 'pen' | 'eraser' | 'pan' | 'select';
+
+export interface CanvasController {
+  getCanvasImage: () => string;
+  hasContent: () => boolean;
+  clearAll: () => void;
+  undo: () => void;
+}
 
 const PINCH_ZOOM_SENSITIVITY = 0.002;
 const TAP_MAX_DISTANCE = 10; // Max screen pixels finger can move and still count as tap
@@ -40,6 +49,7 @@ export interface InkCanvasProps {
   currentTool?: Tool;
   brushColor?: string;
   brushSize?: number;
+  brushType?: string;
   onStrokeComplete?: (stroke: Stroke) => void;
   onDrawingStart?: () => void;
   onElementsChange?: (elements: Element[]) => void;
@@ -66,12 +76,13 @@ export interface InkCanvasProps {
   strokesToClearFromOverlay?: { strokes: Stroke[]; requestId: number } | null;
 }
 
-export function InkCanvas({
+export const InkCanvas = forwardRef<CanvasController, InkCanvasProps>(({
   noteElements,
   showDebugOverlay = false,
   currentTool = 'pen',
   brushColor = '#000000',
   brushSize = 3,
+  brushType = StockBrush.BALLPOINT,
   onStrokeComplete,
   onDrawingStart,
   onElementsChange,
@@ -90,10 +101,11 @@ export function InkCanvas({
   paletteIntent,
   onPaletteAction,
   strokesToClearFromOverlay,
-}: InkCanvasProps) {
+}, ref) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const strokeHistoryRef = useRef<Stroke[]>([]);
   const [viewport, setViewport] = useState<Viewport>(initialViewport ?? DEFAULT_VIEWPORT);
   const [canvasSize, setCanvasSize] = useState({ width: 800, height: 600 });
 
@@ -151,6 +163,63 @@ export function InkCanvas({
   const finishedStrokesRef = useRef<Set<Stroke>>(new Set());
   // Track safety timeout IDs for each stroke so we can cancel them when strokes are consumed
   const strokeTimeoutsRef = useRef<Map<Stroke, ReturnType<typeof setTimeout>>>(new Map());
+  // Debounce system for processing strokes
+  const debounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingStrokesRef = useRef<Stroke[]>([]);
+
+  // Expose overlay canvas through ref for external screenshot capability
+  useImperativeHandle(ref, () => ({
+    getCanvasImage: () => {
+      // Create a temporary canvas that combines both the main canvas and overlay
+      const tempCanvas = document.createElement('canvas');
+      tempCanvas.width = canvasSize.width;
+      tempCanvas.height = canvasSize.height;
+      const tempCtx = tempCanvas.getContext('2d');
+      if (!tempCtx) return '';
+
+      // Draw main canvas content
+      if (canvasRef.current) {
+        tempCtx.drawImage(canvasRef.current, 0, 0);
+      }
+
+      // Draw overlay canvas content on top
+      if (overlayCanvasRef.current) {
+        tempCtx.drawImage(overlayCanvasRef.current, 0, 0);
+      }
+
+      // Return as base64 PNG
+      return tempCanvas.toDataURL('image/png');
+    },
+    hasContent: () => {
+      return finishedStrokesRef.current.size > 0 || noteElements.elements.length > 0;
+    },
+    clearAll: () => {
+      finishedStrokesRef.current.clear();
+      strokeHistoryRef.current = [];
+      const overlay = overlayCanvasRef.current;
+      if (overlay) {
+        const ctx = overlay.getContext('2d');
+        if (ctx) {
+          ctx.clearRect(0, 0, overlay.width, overlay.height);
+        }
+      }
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+      }
+    },
+    undo: () => {
+      if (finishedStrokesRef.current.size > 0) {
+        const strokes = Array.from(finishedStrokesRef.current);
+        const lastStroke = strokes[strokes.length - 1];
+        strokeHistoryRef.current.push(lastStroke);
+        finishedStrokesRef.current.delete(lastStroke);
+      }
+    },
+  }), [canvasSize, noteElements]);
 
   // Calculate size multiplier for an animating element (1 -> 2 -> 1 over duration)
   const getSizeMultiplier = useCallback((startTime: number, now: number) => {
@@ -263,13 +332,13 @@ export function InkCanvas({
     return all.length > 0 ? all[0] : null;
   }, [getAllElementsAtPoint]);
 
-  // Update brush when color/size changes
+  // Update brush when color/size/type changes
   useEffect(() => {
-    const brush: Brush = createDefaultBrush(hexToArgb(brushColor), brushSize);
+    const brush: Brush = createDefaultBrush(hexToArgb(brushColor), brushSize, brushType as StockBrush);
     if (strokeBuilder.current) {
       strokeBuilder.current.setBrush(brush);
     }
-  }, [brushColor, brushSize]);
+  }, [brushColor, brushSize, brushType]);
 
   // Update canvas size on resize
   useEffect(() => {
@@ -401,7 +470,7 @@ export function InkCanvas({
     if (hasActiveAnimations || hasGenerating || hasActiveImageTransitions() || hasActiveTicTacToeAnimations()) {
       animationFrameRef.current = requestAnimationFrame(render);
     }
-  }, [noteElements, viewport, canvasSize, showDebugOverlay, animatingElements, animationDuration, getSizeMultiplier, onAnimationComplete, selectedElementIds]);
+  }, [noteElements, viewport, showDebugOverlay, animatingElements, animationDuration, getSizeMultiplier, onAnimationComplete, selectedElementIds]);
 
   // Render the overlay canvas (in-progress stroke and selection marquee)
   const renderOverlay = useCallback(() => {
@@ -545,6 +614,26 @@ export function InkCanvas({
   useEffect(() => {
     renderOverlay();
   }, [renderOverlay]);
+
+  // Start continuous render loop when drawing or when there are finished strokes on overlay
+  useEffect(() => {
+    if (isDrawing || finishedStrokesRef.current.size > 0) {
+      if (animationFrameRef.current !== null) {
+        cancelAnimationFrame(animationFrameRef.current);
+      }
+      const renderLoop = () => {
+        renderOverlay();
+        animationFrameRef.current = requestAnimationFrame(renderLoop);
+      };
+      animationFrameRef.current = requestAnimationFrame(renderLoop);
+      return () => {
+        if (animationFrameRef.current !== null) {
+          cancelAnimationFrame(animationFrameRef.current);
+          animationFrameRef.current = null;
+        }
+      };
+    }
+  }, [isDrawing, renderOverlay]);
 
   // Clear finished strokes from overlay when they appear in noteElements
   // This is the key fix for stroke flickering - strokes are cleared when they
@@ -763,6 +852,29 @@ export function InkCanvas({
           return;
         }
 
+        // If pen tool, start drawing instead of panning
+        if (currentTool === 'pen') {
+          // Pen tool: clear any active selection and proceed to draw
+          if (hasSelection) {
+            onSelectionChange?.(new Set());
+          }
+
+          // Start drawing
+          for (const [, tid] of strokeTimeoutsRef.current) {
+            clearTimeout(tid);
+          }
+          strokeTimeoutsRef.current.clear();
+
+          const brush = createDefaultBrush(hexToArgb(brushColor), brushSize, brushType as StockBrush);
+          strokeBuilder.current = new StrokeBuilder({ brush });
+          strokeBuilder.current.start(canvasPoint.x, canvasPoint.y, e.pressure, e.pointerType);
+          setIsDrawing(true);
+          onDrawingStart?.();
+          overlay.setPointerCapture(e.pointerId);
+          e.preventDefault();
+          return;
+        }
+
         // Otherwise pan
         setIsPanning(true);
         isPanningRef.current = true;
@@ -822,7 +934,13 @@ export function InkCanvas({
         clearTimeout(tid);
       }
       strokeTimeoutsRef.current.clear();
-      const brush = createDefaultBrush(hexToArgb(brushColor), brushSize);
+
+      // Log pen down event
+      if (!debounceTimeoutRef.current) {
+        debugLog.info('Pen down — no active debounce timer');
+      }
+
+      const brush = createDefaultBrush(hexToArgb(brushColor), brushSize, brushType as StockBrush);
       strokeBuilder.current = new StrokeBuilder({ brush });
       strokeBuilder.current.start(canvasPoint.x, canvasPoint.y, e.pressure, e.pointerType);
       setIsDrawing(true);
@@ -995,6 +1113,52 @@ export function InkCanvas({
   const handlePointerUp = useCallback((e: React.PointerEvent) => {
     const overlay = overlayCanvasRef.current;
 
+    // FIRST: Process drawing completion if in progress
+    // This must happen BEFORE tap detection to ensure strokes are always finalized
+    if (isDrawing && strokeBuilder.current) {
+      // Finish drawing
+      const stroke = strokeBuilder.current.finish();
+      if (stroke) {
+        // Add stroke to debounce queue
+        pendingStrokesRef.current.push(stroke);
+
+        // Cancel existing debounce timer if any
+        if (debounceTimeoutRef.current) {
+          clearTimeout(debounceTimeoutRef.current);
+          debugLog.info('Pen down — cancelling debounce timer (strokes held for next batch)');
+        }
+
+        // Start new debounce timer
+        const delayMs = 650;
+        debugLog.info(`Debounce timer started [bufferSize=${pendingStrokesRef.current.length} delayMs=${delayMs}]`);
+
+        debounceTimeoutRef.current = setTimeout(() => {
+          // Process all pending strokes
+          const strokesToProcess = [...pendingStrokesRef.current];
+          pendingStrokesRef.current = [];
+
+          debugLog.info(`Debounce timer FIRED — processing strokes [count=${strokesToProcess.length}]`);
+
+          for (const stroke of strokesToProcess) {
+            // Add stroke to the set for overlay rendering until it appears on main canvas
+            finishedStrokesRef.current.add(stroke);
+            if (onStrokeComplete) {
+              onStrokeComplete(stroke);
+            }
+          }
+
+          // Note: strokes are now cleaned up by the sync effect when they appear in noteElements
+          // No safety timeout needed - strokes will persist until rendered on main canvas or explicitly cleared
+          debounceTimeoutRef.current = null;
+        }, delayMs);
+      }
+      strokeBuilder.current = null;
+      setIsDrawing(false);
+      if (overlay) {
+        overlay.releasePointerCapture(e.pointerId);
+      }
+    }
+
     // Clean up touch tracking
     if (e.pointerType === 'touch') {
       activeTouches.current.delete(e.pointerId);
@@ -1134,28 +1298,38 @@ export function InkCanvas({
       // Finish drawing
       const stroke = strokeBuilder.current.finish();
       if (stroke) {
-        // Add stroke to the set for overlay rendering until it appears on main canvas
-        finishedStrokesRef.current.add(stroke);
-        if (onStrokeComplete) {
-          onStrokeComplete(stroke);
+        // Add stroke to debounce queue
+        pendingStrokesRef.current.push(stroke);
+
+        // Cancel existing debounce timer if any
+        if (debounceTimeoutRef.current) {
+          clearTimeout(debounceTimeoutRef.current);
+          debugLog.info('Pen down — cancelling debounce timer (strokes held for next batch)');
         }
-        // Safety timeout: clear ALL pending finished strokes after 2000ms if not
-        // picked up. Re-arm every pending stroke so the countdown restarts from the
-        // most recent pointer-up (earlier timeouts were cancelled on pointer-down).
-        for (const [s, tid] of strokeTimeoutsRef.current) {
-          clearTimeout(tid);
-          strokeTimeoutsRef.current.delete(s);
-        }
-        for (const s of finishedStrokesRef.current) {
-          const tid = setTimeout(() => {
-            if (finishedStrokesRef.current.has(s)) {
-              finishedStrokesRef.current.delete(s);
-              strokeTimeoutsRef.current.delete(s);
-              renderOverlay();
+
+        // Start new debounce timer
+        const delayMs = 650;
+        debugLog.info(`Debounce timer started [bufferSize=${pendingStrokesRef.current.length} delayMs=${delayMs}]`);
+
+        debounceTimeoutRef.current = setTimeout(() => {
+          // Process all pending strokes
+          const strokesToProcess = [...pendingStrokesRef.current];
+          pendingStrokesRef.current = [];
+
+          debugLog.info(`Debounce timer FIRED — processing strokes [count=${strokesToProcess.length}]`);
+
+          for (const stroke of strokesToProcess) {
+            // Add stroke to the set for overlay rendering until it appears on main canvas
+            finishedStrokesRef.current.add(stroke);
+            if (onStrokeComplete) {
+              onStrokeComplete(stroke);
             }
-          }, 2000);
-          strokeTimeoutsRef.current.set(s, tid);
-        }
+          }
+
+          // Note: strokes are now cleaned up by the sync effect when they appear in noteElements
+          // No safety timeout needed - strokes will persist until rendered on main canvas or explicitly cleared
+          debounceTimeoutRef.current = null;
+        }, delayMs);
       }
       strokeBuilder.current = null;
       setIsDrawing(false);
@@ -1406,7 +1580,10 @@ export function InkCanvas({
       <DebugConsole visible={showDebugOverlay} />
     </div>
   );
-}
+});
+
+// Display name for debugging
+InkCanvas.displayName = 'InkCanvas';
 
 // Draw grid pattern for infinite canvas
 function drawGrid(
@@ -1559,5 +1736,3 @@ function renderDebugOverlay(ctx: CanvasRenderingContext2D, elements: Element[]):
 
   ctx.setLineDash([]);
 }
-
-export default InkCanvas;

@@ -102,7 +102,10 @@ function App() {
 
   // Ref to always access the latest note state from async callbacks (avoids stale closures)
   const currentNoteRef = useRef(currentNote);
-  currentNoteRef.current = currentNote;
+
+  useEffect(() => {
+    currentNoteRef.current = currentNote;
+  }, [currentNote]);
 
   // Track pending strokes for element creation (strokes not yet assigned to elements)
   const pendingStrokesRef = useRef<Stroke[]>([]);

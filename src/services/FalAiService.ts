@@ -1,7 +1,9 @@
 /*
  * fal.ai image generation service
  *
- * Real implementation calls flux-2/klein/4b/edit endpoint with one or more images + prompt.
+ * Real implementation calls:
+ *   - flux-2/klein/4b/edit endpoint for image refinement (one or more images + prompt)
+ *   - flux/dev endpoint for text-to-image generation
  * Fake implementation returns sample images for local development.
  *
  * WARNING: The API key (INK_FAL_AI_API_KEY) is embedded into the client
@@ -19,8 +21,19 @@ export interface RefineImageResult {
   imageDataUrl: string;
 }
 
+export interface GenerateImageRequest {
+  prompt: string;
+  imageSize?: 'square' | 'landscape' | 'portrait';
+  numImages?: number;
+}
+
+export interface GenerateImageResult {
+  imageDataUrl: string;
+}
+
 export interface FalAiServiceInterface {
   refineImage(request: RefineImageRequest, signal: AbortSignal): Promise<RefineImageResult>;
+  generateImage(request: GenerateImageRequest, signal: AbortSignal): Promise<GenerateImageResult>;
 }
 
 /*
@@ -83,6 +96,47 @@ class FalAiService implements FalAiServiceInterface {
     const dataUrl = await blobToDataUrl(blob);
     return { imageDataUrl: dataUrl };
   }
+
+  async generateImage(request: GenerateImageRequest, signal: AbortSignal): Promise<GenerateImageResult> {
+    const response = await fetch('https://fal.run/fal-ai/flux/dev', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Key ${this.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        prompt: request.prompt,
+        seed: GENERATION_SEED,
+        num_inference_steps: 28,
+        image_size: request.imageSize || 'landscape',
+        num_images: request.numImages || 1,
+      }),
+      signal,
+    });
+
+    if (!response.ok) {
+      let errorText = '';
+      try { errorText = await response.text(); } catch { /* body unavailable */ }
+      throw new Error(`fal.ai API error (${response.status}): ${errorText}`);
+    }
+
+    const result = await response.json();
+    const cdnUrl: string = result.images?.[0]?.url;
+    if (!cdnUrl) {
+      throw new Error('fal.ai returned no image');
+    }
+
+    const imageResponse = await fetch(cdnUrl, { signal });
+    if (!imageResponse.ok) {
+      throw new Error(`Failed to fetch result image: ${imageResponse.status}`);
+    }
+    const blob = await imageResponse.blob();
+    if (!blob.type.startsWith('image/')) {
+      throw new Error(`Unexpected content-type from CDN: ${blob.type}`);
+    }
+    const dataUrl = await blobToDataUrl(blob);
+    return { imageDataUrl: dataUrl };
+  }
 }
 
 function blobToDataUrl(blob: Blob): Promise<string> {
@@ -117,6 +171,35 @@ class FakeFalAiService implements FalAiServiceInterface {
         signal.removeEventListener('abort', onAbort);
         resolve();
       }, 1500);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+
+    const sampleUrl = SAMPLE_IMAGES[this.callCount % SAMPLE_IMAGES.length];
+    this.callCount++;
+
+    const response = await fetch(sampleUrl, { signal });
+    if (!response.ok) {
+      throw new Error(`Failed to fetch sample image: ${response.status}`);
+    }
+    const blob = await response.blob();
+    const dataUrl = await blobToDataUrl(blob);
+    return { imageDataUrl: dataUrl };
+  }
+
+  async generateImage(_request: GenerateImageRequest, signal: AbortSignal): Promise<GenerateImageResult> {
+    await new Promise<void>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(new DOMException('Aborted', 'AbortError'));
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, 2000);
       signal.addEventListener('abort', onAbort, { once: true });
     });
 

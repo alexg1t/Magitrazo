@@ -212,3 +212,132 @@
   font-size: 0.8rem;
   color: #666;
 }
+
+/* ============================================================================
+   RESPONSIVE DESIGN - TABLETS AND MOBILE
+   ============================================================================ */
+
+/* Tablets: 768px and below */
+@media (max-width: 768px) {
+  .toolbar {
+    top: 8px;
+    gap: 8px;
+    padding: 6px 12px;
+    max-width: calc(100% - 16px);
+  }
+
+  .toolbar h1 {
+    font-size: 0.9rem;
+  }
+
+  .toolbar-label {
+    font-size: 0.85rem;
+  }
+
+  .toolbar button,
+  .toolbar select,
+  .file-input {
+    padding: 4px 8px;
+    font-size: 0.75rem;
+  }
+
+  .color-picker input[type="color"] {
+    width: 24px;
+    height: 24px;
+  }
+
+  .brush-size input[type="range"] {
+    width: 50px;
+  }
+
+  .status-bar {
+    font-size: 0.7rem;
+    padding: 4px 8px;
+    bottom: 8px;
+    left: 8px;
+  }
+
+  .tool-buttons button {
+    min-width: 28px;
+    padding: 4px 6px;
+  }
+}
+
+/* Mobile: 480px and below */
+@media (max-width: 480px) {
+  .toolbar {
+    top: 4px;
+    gap: 6px;
+    padding: 4px 8px;
+    max-width: calc(100% - 8px);
+  }
+
+  .toolbar h1 {
+    font-size: 0.8rem;
+    display: none;
+  }
+
+  .toolbar-secondary {
+    top: 44px;
+    gap: 4px;
+    padding: 4px 8px;
+  }
+
+  .toolbar-section {
+    gap: 6px;
+  }
+
+  .toolbar-label {
+    font-size: 0.7rem;
+    display: none;
+  }
+
+  .toolbar button,
+  .toolbar select,
+  .file-input {
+    padding: 6px 8px;
+    font-size: 0.7rem;
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .color-picker input[type="color"] {
+    width: 32px;
+    height: 32px;
+  }
+
+  .brush-size {
+    gap: 2px;
+  }
+
+  .brush-size input[type="range"] {
+    width: 40px;
+  }
+
+  .brush-size span {
+    min-width: 20px;
+    font-size: 0.65rem;
+  }
+
+  .status-bar {
+    font-size: 0.65rem;
+    padding: 3px 6px;
+    gap: 8px;
+    bottom: 4px;
+    left: 4px;
+  }
+
+  .tool-buttons {
+    gap: 2px;
+  }
+
+  .tool-buttons button {
+    min-width: 32px;
+    padding: 5px 6px;
+    font-size: 0.65rem;
+  }
+
+  .toolbar-divider {
+    display: none;
+  }
+}

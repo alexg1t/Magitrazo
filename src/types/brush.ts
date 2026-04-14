@@ -1,10 +1,14 @@
 // Brush and stroke types
 
 export const StockBrush = {
+  PEN: 'PEN',
   MARKER: 'MARKER',
-  BALLPOINT: 'BALLPOINT',
   HIGHLIGHTER: 'HIGHLIGHTER',
   PENCIL: 'PENCIL',
+  CRAYON: 'CRAYON',
+  CHALK: 'CHALK',
+  BRUSH: 'BRUSH',
+  BALLPOINT: 'BALLPOINT',
 } as const;
 export type StockBrush = (typeof StockBrush)[keyof typeof StockBrush];
 

@@ -2,6 +2,7 @@
 
 import type { Stroke, StrokeInput, Brush } from '../types';
 import { StockBrush, InkToolType } from '../types';
+import { debugLog } from '../debug/DebugLogger';
 
 export interface StrokeBuilderOptions {
   brush: Brush;
@@ -26,6 +27,7 @@ export class StrokeBuilder {
     this.startTime = Date.now();
     this.toolType = this.getToolType(pointerType);
     this.addPoint(x, y, pressure);
+    debugLog.info(`Pen down - new stroke started`);
   }
 
   // Add a point to the current stroke
@@ -63,13 +65,16 @@ export class StrokeBuilder {
       return null;
     }
 
-    return {
+    const stroke = {
       inputs: {
         tool: this.toolType,
         inputs: [...this.inputs],
       },
       brush: { ...this.brush },
     };
+
+    debugLog.info(`Stroke completed [points=${this.inputs.length}]`);
+    return stroke;
   }
 
   // Get current stroke for preview rendering (during drawing)
@@ -123,9 +128,9 @@ export class StrokeBuilder {
 }
 
 // Helper function to create a default brush
-export function createDefaultBrush(color: number = 0xff000000, size: number = 3): Brush {
+export function createDefaultBrush(color: number = 0xff000000, size: number = 3, stockBrush: StockBrush = StockBrush.BALLPOINT): Brush {
   return {
-    stockBrush: StockBrush.BALLPOINT,
+    stockBrush,
     color,
     size,
   };

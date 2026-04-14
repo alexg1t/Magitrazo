@@ -25,61 +25,208 @@ export function renderStroke(
   if (inputs.length === 0) return;
 
   const brush = stroke.brush;
-  const color = options.colorOverride ?? colorToCSSRGBA(brush.color);
-
-  // Apply opacity override if specified
-  if (options.opacityOverride !== undefined) {
-    const { r, g, b } = colorToRGBA(brush.color);
-    ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${options.opacityOverride})`;
-  } else {
-    ctx.strokeStyle = color;
-  }
-
   const sizeMultiplier = options.sizeMultiplier ?? 1;
-  ctx.lineWidth = brush.size * sizeMultiplier;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
 
-  // Apply brush-specific rendering
+  // Save canvas state
+  ctx.save();
+
+  // Apply brush-specific rendering based on type
   switch (brush.stockBrush) {
     case StockBrush.HIGHLIGHTER:
-      ctx.globalCompositeOperation = 'multiply';
-      ctx.lineWidth = brush.size * sizeMultiplier;
+      renderHighlighterStroke(ctx, stroke, inputs, options, sizeMultiplier);
       break;
     case StockBrush.PENCIL:
-      // Pencil has slightly rough edges - simulate with smaller line width
-      ctx.lineWidth = brush.size * 0.8 * sizeMultiplier;
+      renderPencilStroke(ctx, stroke, inputs, options, sizeMultiplier);
+      break;
+    case StockBrush.CRAYON:
+      renderCrayonStroke(ctx, stroke, inputs, options, sizeMultiplier);
+      break;
+    case StockBrush.CHALK:
+      renderChalkStroke(ctx, stroke, inputs, options, sizeMultiplier);
+      break;
+    case StockBrush.BRUSH:
+      renderBrushStroke(ctx, stroke, inputs, options, sizeMultiplier);
       break;
     case StockBrush.MARKER:
+      renderMarkerStroke(ctx, stroke, inputs, options, sizeMultiplier);
+      break;
     case StockBrush.BALLPOINT:
+    case StockBrush.PEN:
     default:
-      ctx.globalCompositeOperation = 'source-over';
+      renderBallpointStroke(ctx, stroke, inputs, options, sizeMultiplier);
       break;
   }
-
-  // Check if we have pressure data for variable-width strokes
-  const hasPressure = inputs.some((input) => input.pressure !== undefined);
-
-  if (hasPressure) {
-    renderVariableWidthStroke(ctx, stroke, options, sizeMultiplier);
-  } else {
-    renderSimpleStroke(ctx, inputs, options);
-  }
-
-  // Reset composite operation
-  ctx.globalCompositeOperation = 'source-over';
 
   // Draw debug points if requested
   if (options.showPoints) {
     renderDebugPoints(ctx, inputs);
+  }
+
+  // Restore canvas state
+  ctx.restore();
+}
+
+// Ballpoint/Pen - clean, consistent lines
+function renderBallpointStroke(
+  ctx: CanvasRenderingContext2D,
+  stroke: Stroke,
+  inputs: Array<{ x: number; y: number }>,
+  options: StrokeRenderOptions,
+  sizeMultiplier: number
+): void {
+  const brush = stroke.brush;
+  const color = options.colorOverride ?? colorToCSSRGBA(brush.color);
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = brush.size * sizeMultiplier;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.globalCompositeOperation = 'source-over';
+
+  renderSimpleStroke(ctx, inputs);
+}
+
+// Pencil - thin, with light grey color and dotted texture
+function renderPencilStroke(
+  ctx: CanvasRenderingContext2D,
+  stroke: Stroke,
+  inputs: Array<{ x: number; y: number }>,
+  options: StrokeRenderOptions,
+  sizeMultiplier: number
+): void {
+  const brush = stroke.brush;
+  const { r, g, b } = colorToRGBA(brush.color);
+
+  // Pencil is very thin and light - use dashed effect
+  ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.5)`;
+  ctx.lineWidth = brush.size * 0.4 * sizeMultiplier; // Very thin
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'miter';
+  ctx.setLineDash([2, 2]); // Dashed line effect
+  ctx.globalCompositeOperation = 'source-over';
+
+  renderSimpleStroke(ctx, inputs);
+  ctx.setLineDash([]); // Reset
+}
+
+// Marker - very thick, bold lines with flat cap
+function renderMarkerStroke(
+  ctx: CanvasRenderingContext2D,
+  stroke: Stroke,
+  inputs: Array<{ x: number; y: number }>,
+  options: StrokeRenderOptions,
+  sizeMultiplier: number
+): void {
+  const brush = stroke.brush;
+  const color = options.colorOverride ?? colorToCSSRGBA(brush.color);
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = brush.size * 2.5 * sizeMultiplier; // Very thick
+  ctx.lineCap = 'square'; // Flat edges - notably different
+  ctx.lineJoin = 'miter';
+  ctx.globalCompositeOperation = 'source-over';
+
+  renderSimpleStroke(ctx, inputs);
+}
+
+// Crayon - thick, with outer glow effect
+function renderCrayonStroke(
+  ctx: CanvasRenderingContext2D,
+  stroke: Stroke,
+  inputs: Array<{ x: number; y: number }>,
+  options: StrokeRenderOptions,
+  sizeMultiplier: number
+): void {
+  const brush = stroke.brush;
+  const { r, g, b } = colorToRGBA(brush.color);
+  const color = options.colorOverride ?? colorToCSSRGBA(brush.color);
+
+  // Draw outer light layer first (glow effect)
+  ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.3)`;
+  ctx.lineWidth = brush.size * 2.2 * sizeMultiplier;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.globalCompositeOperation = 'source-over';
+  renderSimpleStroke(ctx, inputs);
+
+  // Draw solid inner layer
+  ctx.strokeStyle = color;
+  ctx.lineWidth = brush.size * 1.3 * sizeMultiplier;
+  renderSimpleStroke(ctx, inputs);
+}
+
+// Chalk - very soft, pastel-like, very transparent
+function renderChalkStroke(
+  ctx: CanvasRenderingContext2D,
+  stroke: Stroke,
+  inputs: Array<{ x: number; y: number }>,
+  options: StrokeRenderOptions,
+  sizeMultiplier: number
+): void {
+  const brush = stroke.brush;
+  const { r, g, b } = colorToRGBA(brush.color);
+
+  // Chalk is very wide and transparent like powder
+  ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.15)`;
+  ctx.lineWidth = brush.size * 3 * sizeMultiplier; // Very wide
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.globalCompositeOperation = 'source-over';
+
+  // Draw many passes for chalk texture
+  for (let i = 0; i < 5; i++) {
+    renderSimpleStroke(ctx, inputs);
+  }
+}
+
+// Brush - artistic, clean
+function renderBrushStroke(
+  ctx: CanvasRenderingContext2D,
+  stroke: Stroke,
+  inputs: Array<{ x: number; y: number }>,
+  options: StrokeRenderOptions,
+  sizeMultiplier: number
+): void {
+  const brush = stroke.brush;
+  const color = options.colorOverride ?? colorToCSSRGBA(brush.color);
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = brush.size * 1.8 * sizeMultiplier;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.globalCompositeOperation = 'source-over';
+
+  renderSimpleStroke(ctx, inputs);
+}
+
+// Highlighter - very wide, very transparent (like real highlighter)
+function renderHighlighterStroke(
+  ctx: CanvasRenderingContext2D,
+  stroke: Stroke,
+  inputs: Array<{ x: number; y: number }>,
+  options: StrokeRenderOptions,
+  sizeMultiplier: number
+): void {
+  const brush = stroke.brush;
+  const { r, g, b } = colorToRGBA(brush.color);
+
+  // Highlighter is extremely wide and very transparent
+  ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.2)`;
+  ctx.lineWidth = brush.size * 4 * sizeMultiplier; // Extremely wide
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.globalCompositeOperation = 'source-over';
+
+  // Draw twice for more visibility
+  for (let i = 0; i < 2; i++) {
+    renderSimpleStroke(ctx, inputs);
   }
 }
 
 // Simple stroke rendering (constant width)
 function renderSimpleStroke(
   ctx: CanvasRenderingContext2D,
-  inputs: Array<{ x: number; y: number }>,
-  _options: StrokeRenderOptions
+  inputs: Array<{ x: number; y: number }>
 ): void {
   if (inputs.length === 0) return;
 
